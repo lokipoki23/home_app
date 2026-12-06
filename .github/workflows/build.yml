@@ -137,6 +137,9 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
               <uses-permission android:name="android.permission.VIBRATE" />
+              <!-- camera: scanning a card's barcode in the Cards app -->
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-feature android:name="android.hardware.camera" android:required="false" />
               <!-- lets the app install its own updates (Settings → App → Update) -->
               <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -239,6 +242,7 @@ jobs:
           import android.webkit.CookieManager;
           import android.webkit.GeolocationPermissions;
           import android.webkit.JavascriptInterface;
+          import android.webkit.PermissionRequest;
           import android.webkit.ValueCallback;
           import android.webkit.WebChromeClient;
           import android.webkit.WebResourceRequest;
@@ -260,11 +264,13 @@ jobs:
 
               private static final int REQ_FILE = 1001;
               private static final int REQ_LOCATION = 1002;
+              private static final int REQ_CAMERA = 1003;
 
               private WebView webView;
               private ValueCallback<Uri[]> fileCallback;
               private GeolocationPermissions.Callback geoCallback;
               private String geoOrigin;
+              private PermissionRequest camRequest;        // the page asked for the camera (Cards → Scan)
               private Updater updater;
               private boolean startupCheckDone = false;
               static MainActivity current;                    // for InstallReceiver
@@ -353,6 +359,24 @@ jobs:
                           }
                       }
 
+                      // the page asks for the camera (getUserMedia): ask Android first if we don't have it yet
+                      @Override
+                      public void onPermissionRequest(final PermissionRequest request) {
+                          runOnUiThread(() -> {
+                              boolean wantsCam = false;
+                              for (String r : request.getResources())
+                                  if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) wantsCam = true;
+                              if (!wantsCam) { request.deny(); return; }
+                              if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                  request.grant(new String[]{ PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+                              } else {
+                                  if (camRequest != null) camRequest.deny();
+                                  camRequest = request;
+                                  requestPermissions(new String[]{ Manifest.permission.CAMERA }, REQ_CAMERA);
+                              }
+                          });
+                      }
+
                       @Override
                       public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
                           if (fileCallback != null) fileCallback.onReceiveValue(null);
@@ -421,6 +445,12 @@ jobs:
                   if (code == REQ_LOCATION && geoCallback != null) {
                       geoCallback.invoke(geoOrigin, hasLocationPermission(), true);
                       geoCallback = null;
+                  }
+                  if (code == REQ_CAMERA && camRequest != null) {
+                      if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+                          camRequest.grant(new String[]{ PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+                      else camRequest.deny();
+                      camRequest = null;
                   }
               }
 
